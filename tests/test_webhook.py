@@ -22,10 +22,16 @@ def client() -> Iterator[TestClient]:
     app.dependency_overrides.clear()
 
 
-def payload(action: str = "opened", draft: bool = False) -> dict[str, Any]:
+def payload(action: str = "opened", draft: bool = False, user_type: str = "User") -> dict[str, Any]:
     return {
         "action": action,
-        "pull_request": {"number": 7, "title": "Fix login", "draft": draft, "head": {"sha": "abc"}},
+        "pull_request": {
+            "number": 7,
+            "title": "Fix login",
+            "draft": draft,
+            "head": {"sha": "abc"},
+            "user": {"type": user_type},
+        },
         "repository": {"full_name": "k3rthik/demo"},
     }
 
@@ -92,3 +98,8 @@ def test_old_deliveries_are_forgotten() -> None:
 
 def test_health(client: TestClient) -> None:
     assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_ignores_pull_requests_from_bots(client: TestClient) -> None:
+    response = send(client, payload(user_type="Bot"))
+    assert response.json()["status"] == "ignored"

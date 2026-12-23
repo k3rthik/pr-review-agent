@@ -13,11 +13,16 @@ class Commit(BaseModel):
     sha: str
 
 
+class User(BaseModel):
+    type: str
+
+
 class PullRequest(BaseModel):
     number: int
     title: str
     draft: bool = False
     head: Commit
+    user: User
 
 
 class Repository(BaseModel):
@@ -30,7 +35,9 @@ class PullRequestEvent(BaseModel):
     repository: Repository
 
     def needs_review(self) -> bool:
-        return self.action in REVIEW_ACTIONS and not self.pull_request.draft
+        if self.pull_request.draft or self.pull_request.user.type == "Bot":
+            return False
+        return self.action in REVIEW_ACTIONS
 
 
 def signature_is_valid(body: bytes, header: str | None, secret: str) -> bool:
