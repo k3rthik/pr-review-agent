@@ -1,38 +1,25 @@
-from collections import OrderedDict
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import ValidationError
+from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.database import get_engine, get_session
 from app.github_events import PullRequestEvent, signature_is_valid
-
-app = FastAPI(title="PR Review Agent")
-
-
-class RecentDeliveries:
-    """Remembers delivery ids, so a repeated webhook starts one review and not two.
-
-    Day 2 moves this to PostgreSQL. In memory, a restart forgets everything.
-    """
-
-    def __init__(self, limit: int = 1000) -> None:
-        self._ids: OrderedDict[str, None] = OrderedDict()
-        self._limit = limit
-
-    def is_new(self, delivery_id: str) -> bool:
-        if delivery_id in self._ids:
-            return False
-        self._ids[delivery_id] = None
-        if len(self._ids) > self._limit:
-            self._ids.popitem(last=False)
-        return True
-
-    def clear(self) -> None:
-        self._ids.clear()
+from app.reviews import Base, queue_review
 
 
-deliveries = RecentDeliveries()
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    Base.metadata.create_all(get_engine())  # creates missing tables, never changes existing ones
+    yield
+
+
+app = FastAPI(title="PR Review Agent", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -45,8 +32,8 @@ async def webhook(
     request: Request,
     response: Response,
     settings: Annotated[Settings, Depends(get_settings)],
+    session: Annotated[Session, Depends(get_session)],
     x_github_event: Annotated[str, Header()],
-    x_github_delivery: Annotated[str, Header()],
     x_hub_signature_256: Annotated[str | None, Header()] = None,
 ) -> dict[str, str]:
     body = await request.body()
@@ -61,8 +48,8 @@ async def webhook(
         raise HTTPException(422, "Unexpected payload") from exc
     if not event.needs_review():
         return {"status": "ignored", "reason": "nothing new to review"}
-    if not deliveries.is_new(x_github_delivery):
-        return {"status": "ignored", "reason": "duplicate delivery"}
+    review = await run_in_threadpool(queue_review, session, event)
+    if review is None:
+        return {"status": "ignored", "reason": "this code already has a review"}
     response.status_code = 202
-    review = f"{event.repository.full_name}#{event.pull_request.number}"
-    return {"status": "accepted", "review": review}
+    return {"status": "accepted", "review": f"{review.repository}#{review.pull_request}"}

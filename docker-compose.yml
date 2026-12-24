@@ -1,0 +1,13 @@
+# Local database. The port is open to this computer only.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: reviews
+      POSTGRES_PASSWORD: local-only
+      POSTGRES_DB: reviews
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [db:/var/lib/postgresql/data]
+
+volumes:
+  db:

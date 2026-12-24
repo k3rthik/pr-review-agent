@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     github_webhook_secret: SecretStr = Field(min_length=16)
+    database_url: SecretStr
 
 
 @lru_cache
